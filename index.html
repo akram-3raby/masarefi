@@ -472,6 +472,9 @@ body.privacy .mny{filter:blur(6px);transition:filter .2s}
           <option value="1">دقيقة</option><option value="2">دقيقتين</option>
           <option value="5">5 دقايق</option><option value="10">10 دقايق</option>
         </select></div>
+      <div class="srow"><span class="lab">فتح بالبصمة</span>
+        <label class="switch"><input type="checkbox" id="bioTgl"><span class="sw"></span></label></div>
+      <div class="note" id="bioNote" style="text-align:right;margin:6px 2px 0"></div>
       <div class="srow"><span class="lab">تشفير البيانات</span><span class="val" id="encState">مقفول</span></div>
       <div id="encOff">
         <div class="smrow">
@@ -509,7 +512,7 @@ body.privacy .mny{filter:blur(6px);transition:filter .2s}
 
     <div class="card" style="text-align:center">
       <div style="font-size:13px;color:var(--ink2);line-height:1.8">
-        مصاريفي · الإصدار 4<br>بياناتك محفوظة على جهازك بس — مفيش سيرفر ولا حساب.<br>
+        مصاريفي · الإصدار 5<br>بياناتك محفوظة على جهازك بس — مفيش سيرفر ولا حساب.<br>
         <span style="font-size:11.5px">خد نسخة احتياطية من وقت للتاني 😉</span>
       </div>
     </div>
@@ -623,6 +626,7 @@ body.privacy .mny{filter:blur(6px);transition:filter .2s}
     <button class="saveb" id="passGo" style="padding:13px;background:#fff;color:#2B2470">فتح</button>
     <p style="text-align:center;font-size:11.5px;opacity:.75;margin-top:10px">بياناتك مشفرة على الجهاز — كلمة السر مش متخزنة في أي مكان</p>
   </div>
+  <button id="bioBtn" style="display:none;margin:0 0 16px;background:rgba(255,255,255,.16);border:1.5px solid rgba(255,255,255,.38);color:#fff;border-radius:16px;padding:12px 22px;font-size:14px;font-weight:700;cursor:pointer">👆 افتح بالبصمة</button>
   <div class="lockpad">
     <button data-lk="1">1</button><button data-lk="2">2</button><button data-lk="3">3</button>
     <button data-lk="4">4</button><button data-lk="5">5</button><button data-lk="6">6</button>
@@ -693,7 +697,7 @@ function fresh(){ return {
   accounts:[{id:'cash',name:'كاش',type:'cash',opening:0}],
   budget:0, categories:JSON.parse(JSON.stringify(DEFAULT_CATS)),
   catBudgets:{}, recurring:[],
-  pin:null, enc:null, pinSkip:false,
+  pin:null, enc:null, pinSkip:false, bio:null,
   theme:'light', accent:0, name:'', lastOdo:null,
   privacy:false, autoLock:2
 }; }
@@ -1335,6 +1339,18 @@ function renderSet(){
   /* الأمان */
   document.getElementById('privTgl').checked=!!state.privacy;
   document.getElementById('autoLockSel').value=String(state.autoLock||2);
+  var bioTgl=document.getElementById('bioTgl');
+  if(bioTgl){
+    bioTgl.checked=!!state.bio;
+    bioProbe().then(function(ok){
+      bioTgl.disabled=!ok && !state.bio;
+      var n=document.getElementById('bioNote'); if(!n) return;
+      if(state.enc) n.textContent='عندك تشفير كامل دلوقتي — كلمة السر هي اللي بتفتح، والبصمة بترجع تشتغل بعد ما تلغي التشفير.';
+      else if(state.bio) n.textContent='البصمة مفعّلة — بتفتح التطبيق بدل ما تكتب الرقم السري.';
+      else if(ok) n.textContent='فعّلها وافتح التطبيق بصباعك بدل الرقم السري.';
+      else n.textContent=bioInfo.why||'البصمة مش متاحة على الجهاز ده';
+    });
+  }
   var enc=!!state.enc;
   document.getElementById('encState').textContent=enc?'مفعّل 🔐':'مقفول';
   document.getElementById('encOff').style.display=enc?'none':'';
@@ -1951,6 +1967,61 @@ function renderDots(){
   var dots=document.querySelectorAll('#lockDots i');
   for(var i=0;i<dots.length;i++) dots[i].classList.toggle('f',i<lockPin.length);
 }
+/* ---------- بصمة (WebAuthn / platform authenticator) ---------- */
+function b64u(buf){ var b=new Uint8Array(buf), s=''; for(var i=0;i<b.length;i++) s+=String.fromCharCode(b[i]);
+  return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function unb64u(s){ s=String(s).replace(/-/g,'+').replace(/_/g,'/'); while(s.length%4) s+='=';
+  var bin=atob(s), a=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) a[i]=bin.charCodeAt(i); return a.buffer; }
+function bioSecure(){ return location.protocol==='https:' || location.hostname==='localhost' || location.hostname==='127.0.0.1'; }
+function bioApi(){ return !!(bioSecure() && window.PublicKeyCredential && navigator.credentials && navigator.credentials.create); }
+var bioInfo={ok:false, checked:false, why:''};
+function bioProbe(){
+  if(!bioApi()){
+    bioInfo={ok:false, checked:true, why:(bioSecure()?'المتصفح ده مش بيدعم البصمة':'البصمة بتشتغل بس لما التطبيق يتفتح من لينك https (مش من الملف)')};
+    return Promise.resolve(false);
+  }
+  if(bioInfo.checked) return Promise.resolve(bioInfo.ok);
+  return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(function(v){
+    bioInfo={ok:!!v, checked:true, why:v?'':'الجهاز ده مفيهوش بصمة متاحة للمتصفح'};
+    return !!v;
+  }).catch(function(){ bioInfo={ok:false, checked:true, why:'مش قادر أتأكد من البصمة على الجهاز ده'}; return false; });
+}
+function randBuf(n){ var a=new Uint8Array(n); crypto.getRandomValues(a); return a.buffer; }
+function bioEnroll(){
+  if(!bioApi()) return Promise.reject(new Error('unsupported'));
+  return navigator.credentials.create({publicKey:{
+    challenge: randBuf(32),
+    rp: {name:'مصاريفي'},
+    user: {id: randBuf(16), name:'masarefi', displayName:(state.name||'مصاريفي')},
+    pubKeyCredParams: [{type:'public-key', alg:-7},{type:'public-key', alg:-257}],
+    authenticatorSelection: {authenticatorAttachment:'platform', userVerification:'required', residentKey:'preferred', requireResidentKey:false},
+    timeout: 60000, attestation: 'none'
+  }}).then(function(cred){
+    if(!cred) throw new Error('cancelled');
+    state.bio={id:b64u(cred.rawId), at:Date.now()};
+    save(); renderSet(); toast('البصمة اتفعّلت 👆');
+    return true;
+  });
+}
+function bioUnlock(){
+  if(!state.bio) return Promise.resolve(false);
+  return navigator.credentials.get({publicKey:{
+    challenge: randBuf(32), timeout: 60000, userVerification: 'required',
+    allowCredentials: [{type:'public-key', id: unb64u(state.bio.id), transports:['internal']}]
+  }}).then(function(a){ return !!a; }).catch(function(){ return false; });
+}
+var bioBusy=false;
+function bioPrompt(){
+  if(bioBusy || !state || !state.bio || state.enc) return;
+  if(!lockScr.classList.contains('open') || lockMode!=='unlock') return;
+  bioBusy=true;
+  document.getElementById('lockSub').textContent='حطّ صباعك على الحساس…';
+  bioUnlock().then(function(ok){
+    bioBusy=false;
+    if(ok){ lockSet({fails:0,until:0}); lockHide(); toast('أهلاً بيك 👋'); }
+    else if(lockScr.classList.contains('open')) document.getElementById('lockSub').textContent='البصمة مافتتحتش — استخدم الرقم السري';
+  });
+}
 function lockGet(){ try{ var o=JSON.parse(localStorage.getItem(LOCK_KEY)); return (o&&typeof o==='object')?o:{fails:0,until:0}; }catch(e){ return {fails:0,until:0}; } }
 function lockSet(o){ try{ localStorage.setItem(LOCK_KEY,JSON.stringify(o)); }catch(e){} }
 function lockWaitMs(){ var o=lockGet(); return Math.max(0,(o.until||0)-Date.now()); }
@@ -1964,9 +2035,13 @@ function lockShow(mode,msg){
   document.getElementById('lockTitle').textContent='🔒 مصاريفي';
   document.getElementById('lockSub').textContent= msg || (isPass?'اكتب كلمة السر':'ادخل الرقم السري');
   lockScr.classList.add('open');
+  var bb=document.getElementById('bioBtn');
+  var showBio = !!(state && state.bio && !state.enc && bioApi() && mode==='unlock');
+  if(bb) bb.style.display = showBio?'':'none';
   if(isPass) setTimeout(function(){ try{ document.getElementById('passInp').focus(); }catch(e){} },250);
+  if(showBio) setTimeout(bioPrompt,450);
 }
-function lockHide(){ lockScr.classList.remove('open'); lockPin=''; lockFirst=''; renderDots(); }
+function lockHide(){ lockScr.classList.remove('open'); lockPin=''; lockFirst=''; bioBusy=false; renderDots(); }
 function lockWrong(msg){
   var o=lockGet(); o.fails=(o.fails||0)+1;
   if(o.fails>=5) o.until=Date.now()+Math.min(30*Math.pow(2,o.fails-5),600)*1000;
@@ -2071,6 +2146,20 @@ document.getElementById('privTgl').addEventListener('change',function(ev){
 document.getElementById('autoLockSel').addEventListener('change',function(ev){
   state.autoLock=parseInt(ev.target.value,10)||2; save();
 });
+document.getElementById('bioBtn').addEventListener('click',function(){ bioPrompt(); });
+document.getElementById('bioTgl').addEventListener('change',function(ev){
+  if(ev.target.checked){
+    if(!state.pin){ ev.target.checked=false; toast('اعمل رقم سري الأول — البصمة بتحل مكانه'); return; }
+    bioEnroll().catch(function(err){
+      ev.target.checked=false; renderSet();
+      var nm=(err&&err.name)||'';
+      toast(nm==='NotAllowedError'||nm==='AbortError'?'اتلغت عملية البصمة':'مش قادر أفعّل البصمة على الجهاز ده');
+    });
+  } else {
+    state.bio=null; save(); renderSet(); toast('اتلغت البصمة');
+  }
+});
+
 document.getElementById('encOn').addEventListener('click',function(){
   var p=document.getElementById('encPass').value;
   if(p.length<6){ toast('كلمة السر ٦ حروف على الأقل'); return; }
