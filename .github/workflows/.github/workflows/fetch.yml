@@ -1,0 +1,24 @@
+name: fetch-app
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download app files
+        run: |
+          B=https://majestic-kheer-2f7b1c.netlify.app
+          for f in index.html manifest.webmanifest sw.js icon-192.png icon-512.png icon-512-maskable.png; do
+            curl -fsSL "$B/$f" -o "$f"
+          done
+          touch .nojekyll
+          ls -la
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -m "Add app files" || echo "nothing to commit"
+          git push
